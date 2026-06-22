@@ -241,3 +241,61 @@ The sweep remains validation-only. Collect all completed second-stage runs with:
 ```bash
 $CONDA run -n OtoClassification python collect_patch_stage2.py
 ```
+
+## Unknown-v2 Dense Search And Wrong Test Video Review
+
+The current interpretable unknown-v2 candidate is:
+
+```text
+relaxed_only_alpha_0p85_weight_0p85
+```
+
+It was selected from a dense relaxed-only sweep around `alpha=1.0`, `lambda=1.0` because it keeps patch unknown usage in an intermediate range instead of collapsing near 0 or 1.
+
+Run the dense sweep:
+
+```bash
+sbatch scripts/slurm_patch_unknown_v2_dense_alpha_weight.sh
+```
+
+Collect the dense sweep:
+
+```bash
+$CONDA run -n OtoClassification python collect_patch_unknown_relaxed.py \
+  --results-dir results/patch_unknown_v2_dense/with_final_l8_t0p20_w0p20 \
+  --output results/patch_unknown_v2_dense_summary.csv
+```
+
+Evaluate a trained patch checkpoint on the held-out test split without retraining:
+
+```bash
+$CONDA run -n OtoClassification python evaluate_patch_checkpoint.py \
+  --run-dir results/patch_unknown_v2_dense/with_final_l8_t0p20_w0p20/relaxed_only_alpha_0p85_weight_0p85 \
+  --split test
+```
+
+Generate a single-model visualization for the selected dense checkpoint:
+
+```bash
+sbatch scripts/slurm_unknown_v2_dense_0p85_0p85_visualization.sh
+```
+
+Generate per-frame videos for every wrongly predicted test video. First build the manifest from `test_video_predictions.csv`:
+
+```bash
+$CONDA run -n OtoClassification python visualize_wrong_test_videos.py create-manifest
+```
+
+Then submit the Slurm array. One array task renders one wrong video, and `%20` caps concurrency at 20 videos:
+
+```bash
+sbatch --array=0-163%20 scripts/slurm_wrong_test_video_visualization.sh
+```
+
+The wrong-video outputs are grouped by true class name under:
+
+```text
+analysis/test_wrong_videos_unknown_v2_dense_a0p85_w0p85/
+```
+
+See `EXPERIMENT_README.md` for the dense-search validation table, test metrics, per-class test accuracy, and Slurm job notes.

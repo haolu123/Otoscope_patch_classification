@@ -1,4 +1,4 @@
-﻿# Otoscope VFM Research Experiment Summary
+# Otoscope VFM Research Experiment Summary
 
 This document summarizes the experiments completed so far in this project: the motivation, model design, code entry points, results, and visualization outputs. It is intended as the project-level experiment log; `README.md` remains the shorter runbook.
 
@@ -559,6 +559,150 @@ Three representative unknown-v2 models were visualized with the same single-mode
   - `analysis/unknown_v2_relaxed_only_alpha_0p50_weight_0p20/comparison_boards/contact_sheet_correct.jpg`
   - `analysis/unknown_v2_relaxed_only_alpha_0p50_weight_0p20/comparison_boards/contact_sheet_wrong.jpg`
 
+## Unknown Class, Version 2 Dense Alpha/Lambda Search
+
+### Idea
+
+The first unknown-v2 sweep showed two extremes: relaxed-only models often used almost no unknown patches, while unknown-hint models pushed nearly every patch to unknown. A denser local sweep was run around the visually useful relaxed-only setting near `alpha=1.0`, `lambda=1.0`, without changing the loss formulation.
+
+### Search Grid
+
+```text
+alpha  = 0.85, 0.90, 0.95, 1.00
+lambda = 0.50, 0.70, 0.85, 1.00, 1.25
+```
+
+All runs used the same FoV-aware unknown-v2 base model:
+
+```text
+mode = patch_validity
+validity_layers = 8
+include_final_in_validity = true
+fov_mask_variant = black_bright
+fov_loss_weight = 0.20
+fov_coverage_loss_weight = 0.20
+target_valid_coverage = 0.20
+binary = 0.05
+smooth = 0.01
+position = 0.001
+patch_relaxed_mode = relaxed_only
+patch_relaxed_importance_mode = validity
+```
+
+### Code
+
+- Dense sweep Slurm: `scripts/slurm_patch_unknown_v2_dense_alpha_weight.sh`
+- Summary collector: `collect_patch_unknown_relaxed.py`
+- Checkpoint evaluator: `evaluate_patch_checkpoint.py`
+- Single-model visualization Slurm: `scripts/slurm_unknown_v2_dense_0p85_0p85_visualization.sh`
+- Wrong test video visualization:
+  - `visualize_wrong_test_videos.py`
+  - `scripts/slurm_wrong_test_video_visualization.sh`
+
+### Validation Results
+
+Source: `results/patch_unknown_v2_dense_summary.csv`
+
+Top validation Macro-F1 runs:
+
+| Run | Alpha | Lambda | Best Epoch | Val Frame Acc | Val Frame Macro-F1 | Val Video Acc | Val Video Macro-F1 | Patch Unknown Mean |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `relaxed_only_alpha_0p85_weight_0p85` | 0.85 | 0.85 | 5 | 0.7436 | 0.6130 | 0.7638 | 0.7509 | 0.7997 |
+| `relaxed_only_alpha_0p95_weight_1p25` | 0.95 | 1.25 | 14 | 0.7250 | 0.6161 | 0.7480 | 0.7473 | 0.2917 |
+| `relaxed_only_alpha_0p95_weight_0p85` | 0.95 | 0.85 | 10 | 0.6963 | 0.6043 | 0.7323 | 0.7455 | 0.7937 |
+| `relaxed_only_alpha_1p00_weight_0p50` | 1.00 | 0.50 | 5 | 0.7326 | 0.6164 | 0.7638 | 0.7405 | 0.9078 |
+| `relaxed_only_alpha_1p00_weight_1p25` | 1.00 | 1.25 | 13 | 0.7222 | 0.6182 | 0.7402 | 0.7394 | 0.9370 |
+
+Runs with patch unknown mean in the target range near 0.8 to 0.9:
+
+| Run | Val Video Macro-F1 | Patch Unknown Mean | Patch Unknown on Low-Importance Patches |
+|---|---:|---:|---:|
+| `relaxed_only_alpha_0p85_weight_0p85` | 0.7509 | 0.7997 | 0.8330 |
+| `relaxed_only_alpha_0p90_weight_1p00` | 0.7331 | 0.8522 | 0.8813 |
+| `relaxed_only_alpha_1p00_weight_0p70` | 0.7308 | 0.8416 | 0.9318 |
+| `relaxed_only_alpha_0p90_weight_0p50` | 0.7198 | 0.8383 | 0.8744 |
+
+**Takeaway.** `relaxed_only_alpha_0p85_weight_0p85` is the best dense-search candidate by validation Macro-F1 and gives the desired intermediate unknown usage (`patch_unknown_mean=0.7997`), avoiding both near-zero and near-one unknown collapse.
+
+### Test Evaluation
+
+Source:
+
+- `results/patch_unknown_v2_dense/with_final_l8_t0p20_w0p20/relaxed_only_alpha_0p85_weight_0p85/test_metrics.json`
+- `results/patch_unknown_v2_dense/with_final_l8_t0p20_w0p20/relaxed_only_alpha_0p85_weight_0p85/test_video_predictions.csv`
+
+Overall test metrics:
+
+| Level | Accuracy | Balanced Accuracy | Macro-F1 |
+|---|---:|---:|---:|
+| Frame | 0.6718 | 0.6443 | 0.5692 |
+| Video | 0.6996 | 0.6552 | 0.6667 |
+
+Test unknown statistics:
+
+| Statistic | Value |
+|---|---:|
+| Patch unknown probability mean | 0.8332 |
+| Patch unknown on low-importance patches | 0.8656 |
+| Patch unknown on high-importance patches | 0.0088 |
+| Frame unknown probability mean | 0.0024 |
+| Frame unknown argmax rate | 0.0004 |
+| Validity mean | 0.0061 |
+
+Test video per-class accuracy:
+
+| True Class | Correct / Total | Video Acc |
+|---|---:|---:|
+| `aom` | 34 / 50 | 0.6800 |
+| `effusion` | 68 / 120 | 0.5667 |
+| `normal` | 171 / 209 | 0.8182 |
+| `perforation` | 49 / 58 | 0.8448 |
+| `retraction` | 15 / 43 | 0.3488 |
+| `tube` | 31 / 36 | 0.8611 |
+| `tympanosclerosis` | 14 / 30 | 0.4667 |
+
+**Takeaway.** The selected dense model preserves the desired unknown behavior on test (`patch_unknown_mean=0.8332`; high-importance patches almost never unknown), but test video Macro-F1 drops to 0.6667. The weakest test classes are `retraction`, `tympanosclerosis`, and `effusion`.
+
+### Wrong Test Video Visualization
+
+All test videos with incorrect video-level prediction were selected from `test_video_predictions.csv` and grouped by true label name. For each wrong video, every frame is rendered as a board containing:
+
+- original frame
+- FoV-invalid overlay
+- patch predicted-class map
+- patch confidence heatmap
+- validity heatmap
+- effective aggregation weight heatmap
+- unknown probability heatmap
+- per-frame true/predicted probabilities and patch statistics
+
+The frame boards are then encoded as one MP4 per wrong video.
+
+Outputs:
+
+- Manifest: `analysis/test_wrong_videos_unknown_v2_dense_a0p85_w0p85/manifest.csv`
+- Root output: `analysis/test_wrong_videos_unknown_v2_dense_a0p85_w0p85/`
+
+Wrong-video count by true class:
+
+| True Class | Wrong Videos |
+|---|---:|
+| `aom` | 16 |
+| `effusion` | 52 |
+| `normal` | 38 |
+| `perforation` | 9 |
+| `retraction` | 28 |
+| `tube` | 5 |
+| `tympanosclerosis` | 16 |
+
+Slurm notes:
+
+- Smoke task: `796148_0`, completed successfully.
+- Initial array: `796151`, `defq`, tasks 1-14 completed but the rest waited behind GPU priority.
+- Remaining array: `796172`, `ciaq`, tasks 15-163 completed successfully.
+
+**Takeaway.** The visualization set now covers all 164 wrong test videos, organized by true class names rather than numeric labels.
+
 ## Presentation Deck
 
 An editable PowerPoint summary was created for PI/boss discussion.
@@ -574,12 +718,13 @@ An editable PowerPoint summary was created for PI/boss discussion.
 | Best pure FoV prior validation result | `black_bright_0.2` | Val video Macro-F1 0.7539 |
 | Best no-unknown FoV + min coverage model | `with_final_l8/target_0p20_weight_0p20` | Better visual behavior; Val video Macro-F1 0.7486 |
 | Best unknown v1 model | `validity_alpha_0p50_weight_0p10` | Val video Macro-F1 0.7500; unknown not overused |
-| Best unknown v2 model | `relaxed_only_alpha_0p50_weight_0p20` | Val video Macro-F1 0.7534; best frame accuracy among unknown-v2 runs, but unknown is barely used |
+| Best unknown v2 validation Macro-F1 | `relaxed_only_alpha_0p50_weight_0p20` | Val video Macro-F1 0.7534; best frame accuracy among the first unknown-v2 sweep, but unknown is barely used |
+| Best unknown v2 interpretable dense-search model | `relaxed_only_alpha_0p85_weight_0p85` | Val video Macro-F1 0.7509 with intermediate unknown usage; test video Macro-F1 0.6667 |
 
 ## Important Caveats
 
 - Many patch experiments are validation-only. Test should be run only after final model selection.
 - Some models optimize validation Macro-F1 while others have only accuracy in early summaries; compare metrics carefully.
-- Unknown-v2 is complete, but its best run still does not produce meaningful unknown-patch usage; inspect the visualization before treating it as an interpretability improvement.
+- The first unknown-v2 sweep is complete, but its best validation-Macro-F1 run barely uses unknown. The dense-search candidate `alpha=0.85`, `lambda=0.85` gives more meaningful unknown usage, but its test Macro-F1 is lower than its validation Macro-F1.
 - FoV prior improves interpretability and invalid-region suppression, but the strongest validation Macro-F1 so far is still gate-only `with_final/l2_l8`.
 
