@@ -1,0 +1,59 @@
+# Python cache/build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+build/
+dist/
+*.egg-info/
+
+# Local environments
+.venv/
+venv/
+env/
+.env
+.env.*
+
+# Logs and Slurm outputs
+logs/
+*.log
+slurm-*.out
+*.out
+
+# Experiment outputs, checkpoints, and visual artifacts
+results/
+analysis/
+outputs/
+visualizations/
+checkpoints/
+checkpoint*/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.pkl
+*.npz
+*.npy
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.mp4
+*.avi
+*.mov
+*.pdf
+*.pptx
+
+# Dataset files and generated split/data artifacts
+train_dataset_*.json
+test_dataset_*.json
+*.bak_before_dedup_*
+splits/
+
+# Codex/local metadata
+.agents/
+.codex/
