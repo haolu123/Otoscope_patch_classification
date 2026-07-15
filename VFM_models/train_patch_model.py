@@ -48,6 +48,9 @@ def main() -> None:
         choices=["mixed", "relaxed_only", "unknown_hint"],
         default="mixed",
     )
+    parser.add_argument("--unknown-budget-loss-weight", type=float, default=0.0)
+    parser.add_argument("--unknown-budget-lower", type=float, default=0.0)
+    parser.add_argument("--unknown-budget-upper", type=float, default=1.0)
     parser.add_argument("--fov-mask-variant", choices=["none", "black_only", "black_bright"], default="none")
     parser.add_argument("--validity-layers", default="")
     parser.add_argument("--include-final-in-validity", action="store_true")
@@ -72,6 +75,9 @@ def main() -> None:
         patch_relaxed_alpha=args.patch_relaxed_alpha,
         patch_relaxed_importance_mode=args.patch_relaxed_importance_mode,
         patch_relaxed_mode=args.patch_relaxed_mode,
+        unknown_budget_loss_weight=args.unknown_budget_loss_weight,
+        unknown_budget_lower=args.unknown_budget_lower,
+        unknown_budget_upper=args.unknown_budget_upper,
         fov_mask_variant=args.fov_mask_variant, validity_layers=args.validity_layers,
         include_final_in_validity=args.include_final_in_validity, seed=args.seed, amp=not args.no_amp,
     )

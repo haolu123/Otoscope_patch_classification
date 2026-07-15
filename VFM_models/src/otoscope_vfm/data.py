@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import random
-from collections import Counter
+from collections import Counter, OrderedDict
 from pathlib import Path
 from typing import Iterable
 
@@ -34,8 +34,18 @@ def create_video_split(
 ) -> dict:
     dataset = load_json(train_json)
     samples = labeled_samples(dataset)
-    ids = [sample["video_ID"] for sample in samples]
-    labels = [label_index(sample) for sample in samples]
+    video_labels = OrderedDict()
+    conflicting_labeled_video_ids = set()
+    for sample in samples:
+        video_id = sample["video_ID"]
+        sample_label = label_index(sample)
+        if video_id in video_labels:
+            if video_labels[video_id] != sample_label:
+                conflicting_labeled_video_ids.add(video_id)
+            continue
+        video_labels[video_id] = sample_label
+    ids = list(video_labels.keys())
+    labels = list(video_labels.values())
     train_ids, val_ids = train_test_split(
         ids,
         test_size=val_fraction,
@@ -46,9 +56,10 @@ def create_video_split(
         "seed": seed,
         "val_fraction": val_fraction,
         "label_list": dataset["label_list"],
-        "excluded_unlabeled_video_ids": [
-            sample["video_ID"] for sample in dataset["samples"] if sum(sample["labels"]) != 1
-        ],
+        "excluded_unlabeled_video_ids": sorted(
+            {sample["video_ID"] for sample in dataset["samples"] if sum(sample["labels"]) != 1}
+        ),
+        "conflicting_labeled_video_ids": sorted(conflicting_labeled_video_ids),
         "train_video_ids": sorted(train_ids),
         "validation_video_ids": sorted(val_ids),
     }

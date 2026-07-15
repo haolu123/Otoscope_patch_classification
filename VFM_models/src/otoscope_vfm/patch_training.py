@@ -65,6 +65,9 @@ class PatchTrainConfig:
     patch_relaxed_alpha: float = 0.2
     patch_relaxed_importance_mode: str = "effective_weight"
     patch_relaxed_mode: str = "mixed"
+    unknown_budget_loss_weight: float = 0.0
+    unknown_budget_lower: float = 0.0
+    unknown_budget_upper: float = 1.0
     fov_mask_variant: str = "none"
     validity_layers: str = ""
     include_final_in_validity: bool = False
@@ -125,13 +128,15 @@ def compute_losses(
         ).reshape_as(output.normalized_weights)
         patch = (output.normalized_weights.detach() * patch_ce).sum(dim=1).mean()
     patch_relaxed = output.frame_log_probs.new_zeros(())
-    if config.patch_relaxed_loss_weight > 0:
+    unknown_budget = output.frame_log_probs.new_zeros(())
+    unknown_budget_rate = output.frame_log_probs.new_zeros(())
+    if config.patch_relaxed_loss_weight > 0 or config.unknown_budget_loss_weight > 0:
         if not config.use_unknown_class:
-            raise ValueError("patch_relaxed_loss_weight requires use_unknown_class")
+            raise ValueError("patch_relaxed_loss_weight or unknown_budget_loss_weight requires use_unknown_class")
         if output.patch_logits is None or output.normalized_weights is None:
-            raise ValueError("patch_relaxed_loss_weight requires patch logits and aggregation weights")
+            raise ValueError("patch relaxed or unknown budget loss requires patch logits and aggregation weights")
         if output.patch_logits.shape[-1] < 2:
-            raise ValueError("patch_relaxed_loss_weight requires at least one known class plus unknown")
+            raise ValueError("patch relaxed or unknown budget loss requires at least one known class plus unknown")
         probabilities = output.patch_logits.softmax(dim=-1)
         true_probability = probabilities.gather(
             dim=2,
@@ -148,14 +153,22 @@ def compute_losses(
             importance = output.validity.detach()
         else:
             raise ValueError("patch_relaxed_importance_mode must be effective_weight or validity")
-        if config.patch_relaxed_mode == "mixed":
-            patch_relaxed = (importance * strict + (1.0 - importance) * relaxed).mean()
-        elif config.patch_relaxed_mode == "relaxed_only":
-            patch_relaxed = ((1.0 - importance) * relaxed).mean()
-        elif config.patch_relaxed_mode == "unknown_hint":
-            patch_relaxed = ((1.0 - importance) * -unknown_probability.clamp_min(1e-8).log()).mean()
-        else:
-            raise ValueError("patch_relaxed_mode must be mixed, relaxed_only, or unknown_hint")
+        if config.patch_relaxed_loss_weight > 0:
+            if config.patch_relaxed_mode == "mixed":
+                patch_relaxed = (importance * strict + (1.0 - importance) * relaxed).mean()
+            elif config.patch_relaxed_mode == "relaxed_only":
+                patch_relaxed = ((1.0 - importance) * relaxed).mean()
+            elif config.patch_relaxed_mode == "unknown_hint":
+                patch_relaxed = ((1.0 - importance) * -unknown_probability.clamp_min(1e-8).log()).mean()
+            else:
+                raise ValueError("patch_relaxed_mode must be mixed, relaxed_only, or unknown_hint")
+        if config.unknown_budget_loss_weight > 0:
+            low_importance = 1.0 - importance
+            unknown_budget_rate = (low_importance * unknown_probability).sum() / low_importance.sum().clamp_min(1.0)
+            unknown_budget = (
+                F.relu(config.unknown_budget_lower - unknown_budget_rate).square()
+                + F.relu(unknown_budget_rate - config.unknown_budget_upper).square()
+            )
     fov = output.frame_log_probs.new_zeros(())
     if fov_invalid_mask is not None and output.validity is not None:
         invalid = fov_invalid_mask.to(output.validity.device, dtype=output.validity.dtype)
@@ -185,6 +198,7 @@ def compute_losses(
         + config.fov_loss_weight * fov
         + config.fov_coverage_loss_weight * fov_coverage
         + config.patch_relaxed_loss_weight * patch_relaxed
+        + config.unknown_budget_loss_weight * unknown_budget
     )
     return {
         "total": total,
@@ -198,6 +212,8 @@ def compute_losses(
         "fov": fov,
         "fov_coverage": fov_coverage,
         "patch_relaxed": patch_relaxed,
+        "unknown_budget": unknown_budget,
+        "unknown_budget_rate": unknown_budget_rate,
     }
 
 
@@ -287,6 +303,8 @@ def evaluate(
         "fov",
         "fov_coverage",
         "patch_relaxed",
+        "unknown_budget",
+        "unknown_budget_rate",
     )
     losses: dict[str, list[float]] = {name: [] for name in loss_names}
     statistics: dict[str, list[float]] = {}
@@ -321,6 +339,7 @@ def run_patch_training(config: PatchTrainConfig, evaluate_test: bool = False) ->
         config.fov_loss_weight,
         config.fov_coverage_loss_weight,
         config.patch_relaxed_loss_weight,
+        config.unknown_budget_loss_weight,
     )
     if any(weight < 0 for weight in regularization_weights):
         raise ValueError("Second-stage loss weights must be non-negative")
@@ -333,6 +352,8 @@ def run_patch_training(config: PatchTrainConfig, evaluate_test: bool = False) ->
         raise ValueError("fov_mask_variant must be set when fov_loss_weight > 0")
     if config.patch_relaxed_alpha < 0 or config.patch_relaxed_alpha > 1:
         raise ValueError("patch_relaxed_alpha must be in [0, 1]")
+    if not (0 <= config.unknown_budget_lower <= config.unknown_budget_upper <= 1):
+        raise ValueError("unknown budget lower and upper must satisfy 0 <= lower <= upper <= 1")
     if config.patch_relaxed_importance_mode not in ("effective_weight", "validity"):
         raise ValueError("patch_relaxed_importance_mode must be effective_weight or validity")
     if config.patch_relaxed_mode not in ("mixed", "relaxed_only", "unknown_hint"):
@@ -416,6 +437,8 @@ def run_patch_training(config: PatchTrainConfig, evaluate_test: bool = False) ->
             "fov",
             "fov_coverage",
             "patch_relaxed",
+            "unknown_budget",
+            "unknown_budget_rate",
         )
         train_losses: dict[str, list[float]] = {name: [] for name in loss_names}
         print(json.dumps({"event": "epoch_start", "epoch": epoch + 1, "train_frames": len(train_dataset), "train_batches": len(train_loader)}), flush=True)
